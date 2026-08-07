@@ -1,0 +1,20 @@
+{
+  "defaults": {
+    "timeout": 8,
+    "format": "plain"
+  },
+  "endpoints": {
+    "health": {
+      "url": "http://127.0.0.1:8080/health",
+      "note": "local health probe"
+    },
+    "metrics": {
+      "url": "http://127.0.0.1:9100/metrics",
+      "note": "prometheus style text endpoint"
+    },
+    "gateway": {
+      "url": "http://127.0.0.1:8000/status",
+      "note": "edge gateway status page"
+    }
+  }
+}
