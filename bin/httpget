@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# httpget: thin curl wrapper that reports status code, timing and a verdict.
+
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/http_helpers.sh
+. "$ROOT/lib/http_helpers.sh"
+
+usage() {
+    cat <<'EOF'
+usage: httpget [options] <endpoint>
+
+options:
+  --config PATH    json config file (default: config/httpget.json)
+  --timeout SECS   override the configured curl timeout
+  --format MODE    plain or json (default: plain)
+  -h, --help       show this text
+
+exit codes:
+  0 ok   1 failing status   2 bad usage   3 unknown endpoint   4 request error
+EOF
+}
+
+emit_plain() {
+    local name=$1 code=$2 seconds=$3 verdict=$4
+    printf '%-10s %s %8s %s\n' "$name" "$code" "$(format_seconds "$seconds")" "$verdict"
+}
+
+emit_json() {
+    local name=$1 code=$2 seconds=$3 verdict=$4
+    printf '{"endpoint":"%s","status":%s,"seconds":%s,"verdict":"%s"}\n' \
+        "$name" "$code" "$seconds" "$verdict"
+}
+
+main() {
+    local config name timeout format
+    config="$(config_path)"
+    name=""
+    timeout=""
+    format="plain"
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --config)
+                config="${2:-}"
+                shift
+                if [ "$#" -gt 0 ]; then shift; fi
+                ;;
+            --timeout)
+                timeout="${2:-}"
+                shift
+                if [ "$#" -gt 0 ]; then shift; fi
+                ;;
+            --format)
+                format="${2:-}"
+                shift
+                if [ "$#" -gt 0 ]; then shift; fi
+                ;;
+            -h|--help)
+                usage
+                return 0
+                ;;
+            --*)
+                printf 'unknown flag: %s\n' "$1" >&2
+                return 2
+                ;;
+            *)
+                name="$1"
+                shift
+                ;;
+        esac
+    done
+
+    if [ -z "$name" ]; then
+        usage >&2
+        return 2
+    fi
+
+    local url
+    url="$(endpoint_url "$config" "$name")"
+    if [ -z "$url" ]; then
+        printf 'unknown endpoint: %s\n' "$name" >&2
+        return 3
+    fi
+
+    require_tool curl || return 127
+    require_tool python3 || return 127
+
+    if [ -z "$timeout" ]; then
+        timeout="$(read_setting "$config" defaults.timeout "$HTTPGET_DEFAULT_TIMEOUT")"
+    fi
+
+    local result code seconds verdict
+    if ! result="$(curl --silent --show-error --output /dev/null \
+        --max-time "$timeout" --write-out '%{http_code} %{time_total}' "$url")"; then
+        printf 'request failed: %s\n' "$name" >&2
+        return 4
+    fi
+
+    code="${result%% *}"
+    seconds="${result##* }"
+    verdict="$(verdict_for "$code")"
+
+    case "$format" in
+        json) emit_json "$name" "$code" "$seconds" "$verdict" ;;
+        plain) emit_plain "$name" "$code" "$seconds" "$verdict" ;;
+        *)
+            printf 'unknown format: %s\n' "$format" >&2
+            return 2
+            ;;
+    esac
+
+    [ "$verdict" = "ok" ]
+}
+
+main "$@"
